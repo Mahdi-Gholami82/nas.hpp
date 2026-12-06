@@ -183,7 +183,7 @@ void updateFromPollEvents(ProcessState &state, short reventsOut,
 } // namespace posix
 #elif defined(_WIN32)
 namespace windows {
-void createNamedPipes(const std::string &name, HANDLE &serverHandle,
+void createNamedPipes(const std::string name, HANDLE &serverHandle,
                       HANDLE &clientHandle, bool inBound) {
   SECURITY_ATTRIBUTES parentAttr{.nLength = sizeof(SECURITY_ATTRIBUTES),
                                  .lpSecurityDescriptor = nullptr,
@@ -255,10 +255,10 @@ void updateProcState(ProcessState &state) {
   if (exitStatus.has_value()) {
     state.exitStatus = *exitStatus;
   }
-  if (drainPipe(decriptors.out, state.outAppend) &&
+  if (!state.isOutClosed() && drainPipe(decriptors.out, state.outAppend) &&
       state.exitStatus.has_value())
     state.closeOut();
-  if (drainPipe(decriptors.err, state.errAppend) &&
+  if (!state.isErrClosed() && drainPipe(decriptors.err, state.errAppend) &&
       state.exitStatus.has_value())
     state.closeErr();
 }
@@ -431,27 +431,32 @@ std::string Command::join() {
 
 AsyncProperties Command::runAsync(RunOptions options) {
 #if defined(_WIN32)
-  std::string childStdInName = std::format(R"(\\.\pipe\In-{}-{})", array[0],
-                                           _internals::windows::genUUID());
   HANDLE childStdInRead = nullptr;
   HANDLE childStdInWrite = nullptr;
 
-  std::string childStdOutName = std::format(R"(\\.\pipe\Out-{}-{})", array[0],
-                                            _internals::windows::genUUID());
   HANDLE childStdOutRead = nullptr;
   HANDLE childStdOutWrite = nullptr;
 
-  std::string childStdErrName = std::format(R"(\\.\pipe\Err-{}-{})", array[0],
-                                            _internals::windows::genUUID());
   HANDLE childStdErrRead = nullptr;
   HANDLE childStdErrWrite = nullptr;
 
-  _internals::windows::createNamedPipes(childStdInName, childStdInWrite,
-                                        childStdInRead, false);
-  _internals::windows::createNamedPipes(childStdOutName, childStdOutRead,
-                                        childStdOutWrite, true);
-  _internals::windows::createNamedPipes(childStdErrName, childStdErrRead,
-                                        childStdErrWrite, true);
+  if (options.redirectIn) {
+    _internals::windows::createNamedPipes(
+        std::format(R"(\\.\pipe\In-{}-{})", array[0],
+                    _internals::windows::genUUID()),
+        childStdInWrite, childStdInRead, false);
+  }
+
+  if (options.redirect) {
+    _internals::windows::createNamedPipes(
+        std::format(R"(\\.\pipe\Out-{}-{})", array[0],
+                    _internals::windows::genUUID()),
+        childStdOutRead, childStdOutWrite, true);
+    _internals::windows::createNamedPipes(
+        std::format(R"(\\.\pipe\Err-{}-{})", array[0],
+                    _internals::windows::genUUID()),
+        childStdErrRead, childStdErrWrite, true);
+  }
 
   PROCESS_INFORMATION piProcInfo;
   ZeroMemory(&piProcInfo, sizeof(PROCESS_INFORMATION));
@@ -459,15 +464,20 @@ AsyncProperties Command::runAsync(RunOptions options) {
   ZeroMemory(&siStartInfo, sizeof(STARTUPINFO));
 
   siStartInfo.cb = sizeof(STARTUPINFO);
-  siStartInfo.hStdError = childStdErrWrite;
-  siStartInfo.hStdOutput = childStdOutWrite;
-  siStartInfo.hStdInput = childStdInRead;
+  siStartInfo.hStdError =
+      options.redirect ? childStdErrWrite : GetStdHandle(STD_ERROR_HANDLE);
+  siStartInfo.hStdOutput =
+      options.redirect ? childStdOutWrite : GetStdHandle(STD_OUTPUT_HANDLE);
+  siStartInfo.hStdInput =
+      options.redirectIn ? childStdInRead : GetStdHandle(STD_INPUT_HANDLE);
   siStartInfo.dwFlags |= STARTF_USESTDHANDLES;
 
   std::string quoted = _internals::windows::quoteCommandLineArguments(array);
 
-  _internals::writeEnd(childStdInWrite, options.in);
-  CloseHandle(childStdInWrite);
+  if (options.redirectIn) {
+    _internals::writeEnd(childStdInWrite, options.in);
+    CloseHandle(childStdInWrite);
+  }
   BOOL bSuccess = CreateProcessA(NULL, quoted.data(), NULL, NULL, TRUE, 0, NULL,
                                  NULL, &siStartInfo, &piProcInfo);
 
@@ -476,13 +486,17 @@ AsyncProperties Command::runAsync(RunOptions options) {
   }
 
   CloseHandle(piProcInfo.hThread);
-  CloseHandle(childStdInRead);
-  CloseHandle(childStdOutWrite);
-  CloseHandle(childStdErrWrite);
+  if (options.redirectIn) CloseHandle(childStdInRead);
+  if (options.redirect) {
+    CloseHandle(childStdOutWrite);
+    CloseHandle(childStdErrWrite);
+  }
 
-  return AsyncProperties{.proc = piProcInfo.hProcess,
-                         .decriptors = AsyncProperties::AsyncDescriptors{
-                             .out = childStdOutRead, .err = childStdErrRead}};
+  return AsyncProperties{
+      .proc = piProcInfo.hProcess,
+      .decriptors = AsyncProperties::AsyncDescriptors{
+          .out = options.redirect ? childStdOutRead : PS_INVALID_FILE_HANDLE,
+          .err = options.redirect ? childStdErrRead : PS_INVALID_FILE_HANDLE}};
 #elif defined(__unix__)
   int fdOut[2] = {PS_INVALID_FILE_HANDLE, PS_INVALID_FILE_HANDLE};
   int fdErr[2] = {PS_INVALID_FILE_HANDLE, PS_INVALID_FILE_HANDLE};
