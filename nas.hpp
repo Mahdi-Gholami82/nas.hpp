@@ -1,5 +1,13 @@
+#include <chrono>
+#include <format>
+#include <iostream>
+#include <map>
 #include <optional>
+#include <sstream>
 #include <string>
+#include <type_traits>
+#include <unordered_set>
+#include <utility>
 #include <vector>
 
 #if defined(_WIN32)
@@ -50,10 +58,129 @@ constexpr bool isPosix = isMac || isLinux || platform == Platform::posix;
 
 }; // namespace CurrentPlatform
 
+namespace logging {
+
+enum struct Effect {
+  bold = 0x01,
+  dim = 0x02,
+  italic = 0x03,
+  underline = 0x04,
+  strikethrough = 0x09,
+
+  resetBoldDim = 0x16,
+  resetItalic = 0x17,
+  resetUnderline = 0x18,
+  resetStrikethrough = 0x1D,
+};
+enum struct ForeGroundColor {
+  black = 0x1E,
+  red = 0x1F,
+  green = 0x20,
+  yellow = 0x21,
+  blue = 0x22,
+  magenta = 0x23,
+  cyan = 0x24,
+  white = 0x25,
+
+  brightBlack = 0x5A,
+  brightRed = 0x5B,
+  brightGreen = 0x5C,
+  brightYellow = 0x5D,
+  brightBlue = 0x5E,
+  brightMagenta = 0x5F,
+  brightCyan = 0x60,
+  brightWhite = 0x61,
+
+  reset = 0x27
+};
+enum struct BackgroundColor {
+  black = 0x28,
+  red = 0x29,
+  green = 0x2A,
+  yellow = 0x2B,
+  blue = 0x2C,
+  magenta = 0x2D,
+  cyan = 0x2E,
+  white = 0x2F,
+
+  brightBlack = 0x64,
+  brightRed = 0x65,
+  brightGreen = 0x66,
+  brightYellow = 0x67,
+  brightBlue = 0x68,
+  brightMagenta = 0x69,
+  brightCyan = 0x6A,
+  brightWhite = 0x6B,
+
+  reset = 0x31
+};
+
+struct TextStyle {
+  std::optional<ForeGroundColor> foreground;
+  std::optional<BackgroundColor> backgoround;
+  std::unordered_set<Effect> effects = {};
+
+  std::string wrap(std::string text);
+};
+
+enum struct LogLevel {
+  debug,
+  info,
+  warning,
+  error,
+};
+
+struct Logger {
+  static std::map<LogLevel, TextStyle> styles;
+  static LogLevel defaultLogLevel;
+
+  template <typename... Args>
+  void log(LogLevel level, std::format_string<Args...> message,
+           Args &&...args) const {
+    if (level < defaultLogLevel) {
+      return;
+    }
+    std::ostream &out = level > LogLevel::warning ? std::cerr : std::cout;
+    std::println(out, "\r{} {}", _getLeading(level),
+                 std::format(std::move(message), std::forward<Args>(args)...));
+  }
+
+  template <typename... Args>
+  void debug(std::format_string<Args...> message, Args &&...args) const {
+    log(LogLevel::debug, std::move(message), std::forward<Args>(args)...);
+  }
+  template <typename... Args>
+  void info(std::format_string<Args...> message, Args &&...args) const {
+    log(LogLevel::info, std::move(message), std::forward<Args>(args)...);
+  }
+  template <typename... Args>
+  void warn(std::format_string<Args...> message, Args &&...args) const {
+    log(LogLevel::warning, std::move(message), std::forward<Args>(args)...);
+  }
+  template <typename... Args>
+  void error(std::format_string<Args...> message, Args &&...args) const {
+    log(LogLevel::error, std::move(message), std::forward<Args>(args)...);
+  }
+  template <typename... Args>
+  void raw(std::format_string<Args...> message, Args &&...args) const {
+    std::println(std::count, std::move(message), std::forward<Args>(args)...);
+  }
+  template <typename... Args>
+  void rawErr(std::format_string<Args...> message, Args &&...args) const {
+    std::println(std::cerr, std::move(message), std::forward<Args>(args)...);
+  }
+
+private:
+  std::string _getLeading(LogLevel level) const;
+};
+
+extern const Logger logger;
+
+} // namespace logging
+
 namespace platform_utils {
 ErrorNum getLastError();
 std::string getErrorMessage(ErrorNum error);
-void closeFile(FileHandle file);
 } // namespace platform_utils
 
 struct Exception : std::exception {

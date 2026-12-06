@@ -1,6 +1,7 @@
 #include "nas.hpp"
 #include <format>
 #include <ranges>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -131,7 +132,7 @@ bool drainPipe(FileHandle pipeHandle, std::string &strAppend) {
   }
   return false;
 #elif defined(__unix__)
-  return _readEnd(pipeHandle, strAppend);
+  return _internals::readEnd(pipeHandle, strAppend);
 #endif
 }
 
@@ -144,7 +145,7 @@ void closeFile(FileHandle file) {
 }
 
 #if defined(__unix__)
-namespace _posix {
+namespace posix {
 constexpr short DEFAULT_POLL_EVENTS = POLLIN | POLLHUP | POLLERR | POLLNVAL;
 void updateFromPollEvents(ProcessState &state, short reventsOut,
                           short reventsErr) {
@@ -158,7 +159,7 @@ void updateFromPollEvents(ProcessState &state, short reventsOut,
     }
     if ((resultEvents & POLLIN) != 0 || (resultEvents & POLLHUP) != 0) {
       bool isClosed =
-          _readEnd(fd, isStdOut ? state.outAppend : state.errAppend);
+          _internals::readEnd(fd, isStdOut ? state.outAppend : state.errAppend);
       if (isClosed && state.exitStatus.has_value()) {
         if (isStdOut) state.closeOut();
         else state.closeErr();
@@ -177,7 +178,7 @@ void updateFromPollEvents(ProcessState &state, short reventsOut,
     }
   }
 }
-} // namespace _posix
+} // namespace posix
 #elif defined(_WIN32)
 namespace windows {
 void createNamedPipes(const std::string &name, HANDLE &serverHandle,
@@ -299,6 +300,73 @@ std::string getErrorMessage(ErrorNum error) {
 #endif
 }
 } // namespace platform_utils
+
+namespace logging {
+
+std::string TextStyle::wrap(std::string text) {
+  if (!backgoround && !foreground && effects.empty()) return text;
+  std::string result;
+  const std::string ansiPrefix = "\x1B[";
+  result += ansiPrefix;
+  std::vector<std::string> adding;
+  for (const auto &effect : effects) {
+    adding.push_back(std::to_string(std::to_underlying(effect)));
+  }
+
+  if (foreground)
+    adding.push_back(std::to_string(std::to_underlying(*foreground)));
+  if (backgoround)
+    adding.push_back(std::to_string(std::to_underlying(*backgoround)));
+  result +=
+      (adding | std::views::join_with(';') | std::ranges::to<std::string>());
+
+  result += "m";
+  result += text + ansiPrefix + "0m";
+
+  return result;
+}
+
+std::map<LogLevel, TextStyle> Logger::styles = {
+    {LogLevel::debug,
+     TextStyle{
+         .foreground = ForeGroundColor::brightBlue,
+     }},
+    {LogLevel::info, TextStyle{.foreground = ForeGroundColor::brightCyan}},
+    {LogLevel::warning, TextStyle{.foreground = ForeGroundColor::brightYellow}},
+    {LogLevel::error, TextStyle{.foreground = ForeGroundColor::brightRed}},
+};
+
+LogLevel Logger::defaultLogLevel = LogLevel::info;
+
+std::string Logger::_getLeading(LogLevel level) const {
+  std::stringstream result;
+  auto now =
+      std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
+  result << std::put_time(std::localtime(&now), "%F %T");
+
+  std::string_view logName;
+  switch (level) {
+  case LogLevel::debug:
+    logName = "debug";
+    break;
+  case LogLevel::info:
+    logName = "info";
+    break;
+  case LogLevel::warning:
+    logName = "warning";
+    break;
+  case LogLevel::error:
+    logName = "error";
+    break;
+  }
+
+  result << " " << styles.at(level).wrap(std::format("[{}]", logName));
+  return result.str();
+}
+
+extern const Logger logger = Logger();
+
+} // namespace logging
 
 // ******************
 // Exception
@@ -484,7 +552,7 @@ AsyncProperties Command::runAsync(RunOptions options) {
     }
     if (redirectIn) {
       close(fdIn[0]);
-      _writeEnd(fdIn[1], options.in);
+      _internals::writeEnd(fdIn[1], options.in);
       close(fdIn[1]);
     }
     if (redirect) {
@@ -521,9 +589,9 @@ ProcessResult Command::wait(AsyncProperties properties) {
 #elif defined(__unix__)
   std::array<pollfd, 2> pollfds = {
       pollfd{.fd = properties.decriptors->out,
-             .events = _posix::DEFAULT_POLL_EVENTS},
+             .events = _internals::posix::DEFAULT_POLL_EVENTS},
       pollfd{.fd = properties.decriptors->err,
-             .events = _posix::DEFAULT_POLL_EVENTS}};
+             .events = _internals::posix::DEFAULT_POLL_EVENTS}};
   while (true) {
     int result = poll(pollfds.data(), pollfds.size(), 10);
     if (result < 0) {
@@ -536,7 +604,8 @@ ProcessResult Command::wait(AsyncProperties properties) {
       }
       }
     }
-    _posix::updateFromPollEvents(state, pollfds[0].revents, pollfds[1].revents);
+    _internals::posix::updateFromPollEvents(state, pollfds[0].revents,
+                                            pollfds[1].revents);
     if (state.isDrainedAndFinished()) break;
   }
 #endif
@@ -557,12 +626,12 @@ bool ProcessState::isOutClosed() {
   return properties.decriptors->out == PS_INVALID_FILE_HANDLE;
 }
 void ProcessState::closeOut() {
-  platform_utils::closeFile(properties.decriptors->out);
+  _internals::closeFile(properties.decriptors->out);
   properties.decriptors->out = PS_INVALID_FILE_HANDLE;
 }
 
 void ProcessState::closeProc() {
-  platform_utils::closeFile(properties.proc);
+  _internals::closeFile(properties.proc);
   properties.proc = PS_INVALID_FILE_HANDLE;
 }
 
@@ -570,7 +639,7 @@ bool ProcessState::isErrClosed() {
   return properties.decriptors->err == PS_INVALID_FILE_HANDLE;
 }
 void ProcessState::closeErr() {
-  platform_utils::closeFile(properties.decriptors->err);
+  _internals::closeFile(properties.decriptors->err);
   properties.decriptors->err = PS_INVALID_FILE_HANDLE;
 }
 
@@ -637,7 +706,7 @@ void pollProcStates(std::vector<std::optional<ProcessState>> &states,
     for (size_t index = 0; index < states.size(); ++index) {
       std::optional<ProcessState> &state = states[index];
       if (!state.has_value() || state->isDrainedAndFinished()) continue;
-      else finished = false;
+      finished = false;
       _internals::windows::updateProcState(state.value());
       if (state->isDrainedAndFinished()) {
         state->closeProc();
@@ -656,11 +725,11 @@ void pollProcStates(std::vector<std::optional<ProcessState>> &states,
       continue;
     pollfds.push_back(
         {.fd = state->isOutClosed() ? -1 : state->properties.decriptors->out,
-         .events = _posix::DEFAULT_POLL_EVENTS});
+         .events = _internals::posix::DEFAULT_POLL_EVENTS});
 
     pollfds.push_back(
         {.fd = state->isErrClosed() ? -1 : state->properties.decriptors->err,
-         .events = _posix::DEFAULT_POLL_EVENTS});
+         .events = _internals::posix::DEFAULT_POLL_EVENTS});
   }
   while (true) {
     bool finished = true;
@@ -671,6 +740,13 @@ void pollProcStates(std::vector<std::optional<ProcessState>> &states,
     }
     for (int procIndex = 0; procIndex < states.size(); ++procIndex) {
       std::optional<ProcessState> &state = states[procIndex];
+      if (!state.has_value() || state->isDrainedAndFinished()) continue;
+      finished = false;
+      _internals::posix::updateFromPollEvents(
+          *state, pollfds[procIndex].revents, pollfds[procIndex + 1].revents);
+    }
+    if (finished) break;
+  }
 #endif
 }
 std::vector<ProcessResult> waitAll(std::vector<AsyncProperties> properties) {
