@@ -141,7 +141,8 @@ void closeFile(FileHandle file) {
 #if defined(_WIN32)
   if (!CloseHandle(file)) throw PlatformException("Failed to close file");
 #elif defined(__unix__)
-  if (close(file) < 0) throw PlatformException("Failed to close file");
+  if (close(file) < 0)
+    throw PlatformException("Failed to close file " + std::to_string(file));
 #endif
 }
 
@@ -744,7 +745,8 @@ void pollProcStates(std::vector<std::optional<ProcessState>> &states,
       if (!state.has_value() || state->isDrainedAndFinished()) continue;
       finished = false;
       _internals::posix::updateFromPollEvents(
-          *state, pollfds[procIndex].revents, pollfds[procIndex + 1].revents);
+          *state, pollfds[procIndex * 2].revents,
+          pollfds[procIndex * 2 + 1].revents);
     }
     if (finished) break;
   }
