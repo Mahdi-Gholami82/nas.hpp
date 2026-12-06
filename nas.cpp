@@ -1,5 +1,6 @@
 #include "nas.hpp"
 #include <format>
+#include <print>
 #include <ranges>
 #include <string>
 #include <thread>
@@ -377,7 +378,7 @@ Exception::Exception(std::string message)
 PlatformException::PlatformException(std::string message, ErrorNum error)
     : Exception(std::move(message)), error(error) {
   errorText = platform_utils::getErrorMessage(this->error);
-  whatStr = std::format("{}\n{}", message, errorText);
+  whatStr = std::format("{}\n{}", this->message, errorText);
 };
 
 ProcessKilledException::ProcessKilledException(int signal)
