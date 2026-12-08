@@ -1,6 +1,6 @@
 #include "nas.hpp"
+#include <chrono>
 #include <format>
-#include <print>
 #include <ranges>
 #include <string>
 #include <thread>
