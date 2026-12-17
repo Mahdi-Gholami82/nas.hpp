@@ -1,4 +1,3 @@
-#include <format>
 #include <iostream>
 #include <map>
 #include <optional>
@@ -9,6 +8,8 @@
 
 #if defined(_WIN32)
 #include <windows.h>
+#elif defined(__unix__)
+#include <aio.h>
 #endif
 
 namespace nas {
@@ -190,7 +191,7 @@ struct Exception : std::exception {
 };
 
 struct PlatformException : Exception {
-  PlatformException(std::string message,
+  PlatformException(std::string message = "",
                     ErrorNum error = platform_utils::getLastError());
   std::string errorText;
   ErrorNum error;
@@ -202,12 +203,12 @@ struct ProcessKilledException : Exception {
 
 struct AsyncProperties {
   struct AsyncDescriptors {
-    FileHandle out;
-    FileHandle err;
+    FileHandle out = PS_INVALID_FILE_HANDLE;
+    FileHandle err = PS_INVALID_FILE_HANDLE;
   };
 
   ProcHandle proc;
-  std::optional<AsyncDescriptors> decriptors;
+  std::optional<AsyncDescriptors> descriptors;
 };
 
 struct ProcessResult {
@@ -268,8 +269,7 @@ void waitAll();
 
 std::optional<int> getExitStatus(ProcHandle proc, bool async = true);
 
-void pollProcStates(std::vector<std::optional<ProcessState>> &states,
-                    int timeout = 10, bool nullExcept = true);
+void pollProcStates(std::vector<ProcessState> &states, int timeout = 10);
 
 std::vector<ProcessResult> waitAll(std::vector<AsyncProperties> properties);
 
