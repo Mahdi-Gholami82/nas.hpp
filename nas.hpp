@@ -244,32 +244,14 @@ struct Command {
 
   AsyncProperties runAsync(RunOptions options = {});
 
-  ProcessResult wait(AsyncProperties properties);
+  ProcessResult wait(AsyncProperties properties, int delayMili = 10);
 
   ProcessResult run(RunOptions options = {});
-};
-
-struct ProcessState {
-  AsyncProperties properties;
-  std::optional<int> exitStatus;
-  std::string outAppend;
-  std::string errAppend;
-
-  bool isOutClosed();
-  bool isErrClosed();
-
-  void closeOut();
-  void closeErr();
-  void closeProc();
-
-  bool isDrainedAndFinished();
 };
 
 void waitAll();
 
 std::optional<int> getExitStatus(ProcHandle proc, bool async = true);
-
-void pollProcStates(std::vector<ProcessState> &states, int timeout = 10);
 
 std::vector<ProcessResult> waitAll(std::vector<AsyncProperties> properties);
 

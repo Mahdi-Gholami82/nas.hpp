@@ -1,11 +1,9 @@
 #include "nas.hpp"
-#include <array>
 #include <cassert>
 #include <chrono>
 #include <format>
 #include <functional>
 #include <optional>
-#include <print>
 #include <ranges>
 #include <string>
 #include <thread>
@@ -26,6 +24,12 @@
 #endif
 
 namespace nas {
+
+// private block
+namespace {
+using namespace logging;
+}
+
 namespace _internals {
 #if defined(__unix__)
 using TrackerHandle = aiocb;
@@ -35,6 +39,7 @@ using BufferSize = DWORD;
 using TrackerHandle = OVERLAPPED;
 #endif
 
+/// see how much data is available in a pipe
 BufferSize peekPipe(FileHandle pipe) {
   BufferSize bytesAvailable = 0;
 
@@ -60,7 +65,7 @@ namespace io {
 enum struct AsyncStatus { inProgress, canceled, compeleted };
 
 struct AsyncReadState {
-  AsyncReadState(FileHandle file) : pipe(file) {}
+  AsyncReadState(FileHandle pipe) : pipe(pipe) {}
 
   AsyncStatus status = AsyncStatus::inProgress;
   FileHandle pipe = PS_INVALID_FILE_HANDLE;
@@ -101,7 +106,7 @@ struct AsyncReadState {
       throw PlatformException("CreateEventA");
     }
     tracker = OVERLAPPED{.Offset = 0, .OffsetHigh = 0, .hEvent = event};
-    if (!ReadFile(file, buffer.data(), readSize, nullptr, &tracker)) {
+    if (!ReadFile(pipe, buffer.data(), readSize, nullptr, &tracker)) {
       DWORD error = GetLastError();
       if (error != ERROR_IO_PENDING) {
         throw PlatformException("ReadFile", error);
@@ -128,7 +133,7 @@ struct AsyncReadState {
       throw Exception("Unexpected result from aio_cancel");
     }
 #elif defined(_WIN32)
-    if (!CancelIo(file)) {
+    if (!CancelIo(pipe)) {
       throw PlatformException("CancelIo");
     }
     status = AsyncStatus::canceled;
@@ -167,7 +172,7 @@ struct AsyncReadState {
     }
 #elif defined(_WIN32)
     DWORD bytesRead = 0;
-    BOOL result = GetOverlappedResult(file, &tracker, &bytesRead, FALSE);
+    BOOL result = GetOverlappedResult(pipe, &tracker, &bytesRead, FALSE);
     if (result) {
       status = AsyncStatus::compeleted;
     } else {
@@ -191,55 +196,66 @@ struct AsyncReadState {
 
 } // namespace io
 
-bool readEnd(FileHandle file, std::string &readStr) {
-  if (file == PS_INVALID_FILE_HANDLE) return true;
+BufferSize readEnd(FileHandle file, std::string &readStr,
+                   std::optional<BufferSize> availableSize = std::nullopt) {
+  if (file == PS_INVALID_FILE_HANDLE) throw Exception("Invalid file");
+  if (availableSize && *availableSize == 0) return 0;
 
-  std::array<char, 4096> buffer;
-
+  std::vector<char> buffer;
+  buffer.resize(availableSize ? *availableSize : 4096);
+  BufferSize totalRead = 0;
   while (true) {
 #if defined(_WIN32)
     DWORD bytesRead = 0;
     BOOL success =
         ReadFile(file, buffer.data(), static_cast<DWORD>(buffer.size()),
                  &bytesRead, nullptr);
+    totalRead += bytesRead;
     if (!success) {
       DWORD error = GetLastError();
 
       switch (error) {
       case ERROR_BROKEN_PIPE:
       case ERROR_HANDLE_EOF:
-        return true;
+        return totalRead;
       case ERROR_OPERATION_ABORTED:
-        return false;
+        throw PlatformException("ReadFile", error);
       case ERROR_MORE_DATA:
-        readStr.append(buffer.data(), bytesRead);
-        continue;
+        break;
       default:
-        throw Exception("Failed to read file");
+        throw PlatformException("ReadFile", error);
       }
     }
 
-    if (bytesRead == 0) return true;
+    if (bytesRead == 0) return totalRead;
     readStr.append(buffer.data(), bytesRead);
+    if (availableSize) {
+      if (totalRead == *availableSize) return totalRead;
+      buffer.resize(*availableSize - totalRead);
+    }
 #elif defined(__unix__)
-    ssize_t readSize = read(file, buffer.data(), sizeof(buffer));
-
-    if (readSize > 0) {
-      readStr.append(buffer.data(), static_cast<size_t>(readSize));
+    ssize_t bytesRead = read(file, buffer.data(), buffer.size());
+    if (bytesRead > 0) {
+      readStr.append(buffer.data(), static_cast<size_t>(bytesRead));
+      totalRead += bytesRead;
+      if (availableSize) {
+        if (totalRead == availableSize) return totalRead;
+        buffer.resize(*availableSize - totalRead);
+      }
       continue;
     }
 
-    if (readSize == 0) {
-      return true;
+    if (bytesRead == 0) {
+      return totalRead;
     }
 
     if (errno == EINTR) continue;
 
     if (errno == EAGAIN || errno == EWOULDBLOCK) {
-      return false;
+      return totalRead;
     }
 
-    throw Exception("Failed to read buffer");
+    throw PlatformException("Failed to read buffer");
 #endif
   }
 }
@@ -283,15 +299,14 @@ void writeEnd(FileHandle file, std::string text) {
 #endif
 }
 
-bool drainPipe(FileHandle pipeHandle, std::string &strAppend) {
+bool peekAndTryDrain(FileHandle pipeHandle, std::string &strAppend) {
   BufferSize bytesAvailble = peekPipe(pipeHandle);
-  if (bytesAvailble == 0) {
-    return false;
-  }
+  if (bytesAvailble == 0) return true;
   if (bytesAvailble > 0) {
-    return readEnd(pipeHandle, strAppend);
+    auto placeholder = readEnd(pipeHandle, strAppend, bytesAvailble);
+    return placeholder == bytesAvailble;
   }
-  return false;
+  std::unreachable();
 }
 
 void closeFile(FileHandle file) {
@@ -303,41 +318,62 @@ void closeFile(FileHandle file) {
 #endif
 }
 
-#if defined(__unix__)
-namespace posix {
-constexpr short DEFAULT_POLL_EVENTS = POLLIN | POLLHUP | POLLERR | POLLNVAL;
-void updateFromPollEvents(ProcessState &state, short reventsOut,
-                          short reventsErr) {
-  for (short fdIndex = 0; fdIndex < 2; ++fdIndex) {
-    bool isStdOut = fdIndex == 0;
-    short resultEvents = isStdOut ? reventsOut : reventsErr;
-    int fd = isStdOut ? state.properties.descriptors->out
-                      : state.properties.descriptors->err;
-    if ((resultEvents & POLLNVAL) != 0) {
-      continue;
-    }
-    if ((resultEvents & POLLIN) != 0 || (resultEvents & POLLHUP) != 0) {
-      bool isClosed =
-          _internals::readEnd(fd, isStdOut ? state.outAppend : state.errAppend);
-      if (isClosed && state.exitStatus.has_value()) {
-        if (isStdOut) state.closeOut();
-        else state.closeErr();
-      }
-    }
-    if ((resultEvents & POLLERR) != 0) {
-      throw Exception("Error in pipe");
-    }
-    if (!state.exitStatus.has_value()) {
-      std::optional<int> exitStatus =
-          getExitStatus(state.properties.proc, true);
+// ******************
+// ProcessState
+// ******************
 
-      if (exitStatus.has_value()) {
-        state.exitStatus = *exitStatus;
-      }
-    }
+struct ProcessState {
+  AsyncProperties properties;
+  std::optional<int> exitStatus;
+  std::string outAppend;
+  std::string errAppend;
+
+  bool isOutClosed() {
+    return properties.descriptors->out == PS_INVALID_FILE_HANDLE;
   }
+  bool isErrClosed() {
+    return properties.descriptors->err == PS_INVALID_FILE_HANDLE;
+  }
+
+  void closeOut() {
+    _internals::closeFile(properties.descriptors->out);
+    properties.descriptors->out = PS_INVALID_FILE_HANDLE;
+  }
+  void closeErr() {
+    _internals::closeFile(properties.descriptors->err);
+    properties.descriptors->err = PS_INVALID_FILE_HANDLE;
+  }
+  void closeProc() {
+#if defined(_WIN32)
+    _internals::closeFile(properties.proc);
+#endif
+    properties.proc = PS_INVALID_FILE_HANDLE;
+  }
+
+  bool isDrainedAndFinished() {
+    return exitStatus.has_value() && (!properties.descriptors.has_value() ||
+                                      (isOutClosed() && isErrClosed()));
+  }
+};
+
+void updateProcState(ProcessState &state) {
+  AsyncProperties::AsyncDescriptors &decriptors =
+      state.properties.descriptors.value();
+  std::optional<int> exitStatus = getExitStatus(state.properties.proc);
+  if (exitStatus.has_value()) {
+    state.exitStatus = *exitStatus;
+  }
+  if (!state.isOutClosed() &&
+      peekAndTryDrain(decriptors.out, state.outAppend) &&
+      state.exitStatus.has_value())
+    state.closeOut();
+  if (!state.isErrClosed() &&
+      peekAndTryDrain(decriptors.err, state.errAppend) &&
+      state.exitStatus.has_value())
+    state.closeErr();
 }
-} // namespace posix
+
+#if defined(__unix__)
 #elif defined(_WIN32)
 namespace windows {
 void createNamedPipes(const std::string name, HANDLE &serverHandle,
@@ -403,21 +439,6 @@ std::string quoteCommandLineArguments(std::vector<std::string> arguments) {
     result.push_back('\"');
   }
   return result;
-}
-
-void updateProcState(ProcessState &state) {
-  AsyncProperties::AsyncDescriptors &decriptors =
-      state.properties.descriptors.value();
-  std::optional<int> exitStatus = getExitStatus(state.properties.proc);
-  if (exitStatus.has_value()) {
-    state.exitStatus = *exitStatus;
-  }
-  if (!state.isOutClosed() && drainPipe(decriptors.out, state.outAppend) &&
-      state.exitStatus.has_value())
-    state.closeOut();
-  if (!state.isErrClosed() && drainPipe(decriptors.err, state.errAppend) &&
-      state.exitStatus.has_value())
-    state.closeErr();
 }
 
 } // namespace windows
@@ -756,38 +777,16 @@ AsyncProperties Command::runAsync(RunOptions options) {
                          : std::optional<AsyncProperties::AsyncDescriptors>{}};
 #endif
 }
-
-ProcessResult Command::wait(AsyncProperties properties) {
-  ProcessState state = {.properties = properties};
-#if defined(_WIN32)
+ProcessResult Command::wait(AsyncProperties properties, int delayMili) {
+  _internals::ProcessState state = {.properties = properties};
   while (true) {
-    _internals::windows::updateProcState(state);
-    if (state.isDrainedAndFinished()) break;
-  }
-  CloseHandle(properties.proc);
-#elif defined(__unix__)
-  std::array<pollfd, 2> pollfds = {
-      pollfd{.fd = properties.descriptors->out,
-             .events = _internals::posix::DEFAULT_POLL_EVENTS},
-      pollfd{.fd = properties.descriptors->err,
-             .events = _internals::posix::DEFAULT_POLL_EVENTS}};
-  while (true) {
-    int result = poll(pollfds.data(), pollfds.size(), 10);
-    if (result < 0) {
-      switch (errno) {
-      case EINTR: {
-        continue;
-      }
-      default: {
-        throw Exception("Failed to poll");
-      }
-      }
+    _internals::updateProcState(state);
+    if (state.isDrainedAndFinished()) {
+      state.closeProc();
+      break;
     }
-    _internals::posix::updateFromPollEvents(state, pollfds[0].revents,
-                                            pollfds[1].revents);
-    if (state.isDrainedAndFinished()) break;
+    std::this_thread::sleep_for(std::chrono::milliseconds(delayMili));
   }
-#endif
   return {.exitStatus = state.exitStatus.value(),
           .out = std::move(state.outAppend),
           .err = std::move(state.errAppend)};
@@ -796,36 +795,6 @@ ProcessResult Command::wait(AsyncProperties properties) {
 ProcessResult Command::run(RunOptions options) {
   return wait(runAsync(options));
 };
-
-// ******************
-// ProcessState
-// ******************
-
-bool ProcessState::isOutClosed() {
-  return properties.descriptors->out == PS_INVALID_FILE_HANDLE;
-}
-void ProcessState::closeOut() {
-  _internals::closeFile(properties.descriptors->out);
-  properties.descriptors->out = PS_INVALID_FILE_HANDLE;
-}
-
-void ProcessState::closeProc() {
-  _internals::closeFile(properties.proc);
-  properties.proc = PS_INVALID_FILE_HANDLE;
-}
-
-bool ProcessState::isErrClosed() {
-  return properties.descriptors->err == PS_INVALID_FILE_HANDLE;
-}
-void ProcessState::closeErr() {
-  _internals::closeFile(properties.descriptors->err);
-  properties.descriptors->err = PS_INVALID_FILE_HANDLE;
-}
-
-bool ProcessState::isDrainedAndFinished() {
-  return exitStatus.has_value() && (!properties.descriptors.has_value() ||
-                                    (isOutClosed() && isErrClosed()));
-}
 
 // ******************
 // Free Functions
@@ -878,60 +847,26 @@ std::optional<int> getExitStatus(ProcHandle proc, bool async) {
 #endif
 }
 
-void pollProcStates(std::vector<ProcessState> &states, int timeout) {
-#if defined(_WIN32)
+void updateProcStatesContinuously(std::vector<_internals::ProcessState> &states,
+                                  int delayMili = 10) {
   while (true) {
     bool finished = true;
     for (size_t index = 0; index < states.size(); ++index) {
-      ProcessState &state = states[index];
+      _internals::ProcessState &state = states[index];
       if (state.isDrainedAndFinished()) continue;
       finished = false;
-      _internals::windows::updateProcState(state);
+      _internals::updateProcState(state);
       if (state.isDrainedAndFinished()) {
         state.closeProc();
       }
     }
     if (finished) break;
-    std::this_thread::sleep_for(std::chrono::milliseconds(timeout));
+    std::this_thread::sleep_for(std::chrono::milliseconds(delayMili));
   }
-#elif defined(__unix__)
-  if (states.empty()) return;
-  std::vector<pollfd> pollfds;
-  for (size_t index = 0; index < states.size(); ++index) {
-    ProcessState &state = states[index];
-    if ((state.exitStatus.has_value() && state.isOutClosed() &&
-         state.isErrClosed()))
-      continue;
-    pollfds.push_back(
-        {.fd = state.isOutClosed() ? -1 : state.properties.descriptors->out,
-         .events = _internals::posix::DEFAULT_POLL_EVENTS});
-
-    pollfds.push_back(
-        {.fd = state.isErrClosed() ? -1 : state.properties.descriptors->err,
-         .events = _internals::posix::DEFAULT_POLL_EVENTS});
-  }
-  while (true) {
-    bool finished = true;
-    int result = poll(pollfds.data(), pollfds.size(), timeout);
-    if (result < 0) {
-      if (errno == EINTR) continue;
-      throw Exception("Failed to poll");
-    }
-    for (int procIndex = 0; procIndex < states.size(); ++procIndex) {
-      ProcessState &state = states[procIndex];
-      if (state.isDrainedAndFinished()) continue;
-      finished = false;
-      _internals::posix::updateFromPollEvents(
-          state, pollfds[procIndex * 2].revents,
-          pollfds[procIndex * 2 + 1].revents);
-    }
-    if (finished) break;
-  }
-#endif
 }
 
-void pollProcStatesAsyncRead(
-    std::vector<ProcessState> &states, int timeout = 10,
+void updateProcStatesContinuouslyAsync(
+    std::vector<_internals::ProcessState> &states, int delayMili = 10,
     std::function<void(std::string log, bool isStdErr)> onLog = {}) {
   std::vector<std::optional<_internals::io::AsyncReadState>> readStates;
   for (auto &state : states) {
@@ -947,7 +882,7 @@ void pollProcStatesAsyncRead(
   while (true) {
     bool finished = true;
     for (size_t index = 0; index < states.size(); ++index) {
-      ProcessState &state = states[index];
+      _internals::ProcessState &state = states[index];
       if (!state.isDrainedAndFinished()) {
         finished = false;
         if (!state.exitStatus.has_value()) {
@@ -985,23 +920,23 @@ void pollProcStatesAsyncRead(
       }
     }
     if (finished) break;
-    std::this_thread::sleep_for(std::chrono::milliseconds(timeout));
+    std::this_thread::sleep_for(std::chrono::milliseconds(delayMili));
   }
 }
 
 std::vector<ProcessResult> waitAll(std::vector<AsyncProperties> properties) {
   if (properties.empty()) return {};
-  std::vector<ProcessState> processStates =
+  std::vector<_internals::ProcessState> processStates =
       properties |
       std::views::transform(
-          [](AsyncProperties &procProperties) -> ProcessState {
-            return ProcessState{.properties = procProperties};
+          [](AsyncProperties &procProperties) -> _internals::ProcessState {
+            return _internals::ProcessState{.properties = procProperties};
           }) |
       std::ranges::to<std::vector>();
-  pollProcStatesAsyncRead(processStates);
+  updateProcStatesContinuously(processStates);
   std::vector<ProcessResult> results;
   for (size_t index = 0; index < processStates.size(); ++index) {
-    ProcessState &state = processStates[index];
+    _internals::ProcessState &state = processStates[index];
     results.push_back({.exitStatus = state.exitStatus.value(),
                        .out = std::move(state.outAppend),
                        .err = std::move(state.errAppend)});
