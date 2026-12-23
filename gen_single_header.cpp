@@ -26,7 +26,7 @@ int main() {
 
   stream << "/*\n" << readFile(basePath / "LICENSE") << "*/\n";
 
-  std::ofstream out{basePath / "out2.hpp"};
+  std::ofstream out{basePath / "out.hpp"};
   stream >> out.rdbuf();
   return 0;
 }
