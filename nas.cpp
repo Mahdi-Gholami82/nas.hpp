@@ -1,25 +1,18 @@
 #include "nas.hpp"
-#include <cassert>
 #include <chrono>
-#include <format>
-#include <optional>
 #include <ranges>
-#include <string>
 #include <thread>
-#include <vector>
+#include <utility>
 
 #if defined(_WIN32)
 #include <windows.h>
 #endif
 
 #if defined(__unix__)
-#include <aio.h>
 #include <cerrno>
 #include <cstring>
-#include <poll.h>
 #include <sys/ioctl.h>
 #include <sys/wait.h>
-#include <unistd.h>
 #endif
 
 namespace nas {
@@ -31,7 +24,6 @@ using namespace logging;
 
 namespace _internals {
 #if defined(__unix__)
-using TrackerHandle = aiocb;
 using BufferSize = size_t;
 #elif defined(_WIN32)
 using BufferSize = DWORD;
@@ -61,7 +53,7 @@ BufferSize peekPipe(FileHandle pipe) {
 
 BufferSize readEnd(FileHandle file, std::string &readStr,
                    std::optional<BufferSize> availableSize = std::nullopt) {
-  if (file == PS_INVALID_FILE_HANDLE) throw Exception("Invalid file");
+  if (file == NAS_INVALID_FILE_HANDLE) throw Exception("Invalid file");
   if (availableSize && *availableSize == 0) return 0;
 
   std::vector<char> buffer;
@@ -123,7 +115,7 @@ BufferSize readEnd(FileHandle file, std::string &readStr,
   }
 }
 void writeEnd(FileHandle file, std::string text) {
-  if (file == PS_INVALID_FILE_HANDLE) return;
+  if (file == NAS_INVALID_FILE_HANDLE) return;
 #if defined(_WIN32)
   DWORD written = 0;
   DWORD totalWritten = 0;
@@ -150,11 +142,7 @@ void writeEnd(FileHandle file, std::string text) {
     if (written == -1) {
       if (errno == EINTR) continue;
 
-      throw Exception("Failed to write to file");
-    }
-
-    if (written == 0) {
-      throw Exception("Failed to write to file");
+      throw PlatformException("Failed to write to file");
     }
 
     totalWritten += static_cast<size_t>(written);
@@ -180,44 +168,6 @@ void closeFile(FileHandle file) {
     throw PlatformException("Failed to close file " + std::to_string(file));
 #endif
 }
-
-// ******************
-// ProcessState
-// ******************
-
-struct ProcessState {
-  AsyncProperties properties;
-  std::optional<int> exitStatus;
-  std::string outAppend;
-  std::string errAppend;
-
-  bool isOutClosed() {
-    return properties.descriptors->out == PS_INVALID_FILE_HANDLE;
-  }
-  bool isErrClosed() {
-    return properties.descriptors->err == PS_INVALID_FILE_HANDLE;
-  }
-
-  void closeOut() {
-    _internals::closeFile(properties.descriptors->out);
-    properties.descriptors->out = PS_INVALID_FILE_HANDLE;
-  }
-  void closeErr() {
-    _internals::closeFile(properties.descriptors->err);
-    properties.descriptors->err = PS_INVALID_FILE_HANDLE;
-  }
-  void closeProc() {
-    if constexpr (current_platform::isWindows) {
-      _internals::closeFile(properties.proc);
-    }
-    properties.proc = PS_INVALID_FILE_HANDLE;
-  }
-
-  bool isDrainedAndFinished() {
-    return exitStatus.has_value() && (!properties.descriptors.has_value() ||
-                                      (isOutClosed() && isErrClosed()));
-  }
-};
 
 void updateProcState(ProcessState &state) {
   AsyncProperties::AsyncDescriptors &decriptors =
@@ -307,6 +257,35 @@ std::string quoteCommandLineArguments(std::vector<std::string> arguments) {
 } // namespace windows
 #endif
 } // namespace _internals
+
+// ******************
+// ProcessState
+// ******************
+
+bool ProcessState::isOutClosed() {
+  return properties.descriptors->out == NAS_INVALID_FILE_HANDLE;
+}
+bool ProcessState::isErrClosed() {
+  return properties.descriptors->err == NAS_INVALID_FILE_HANDLE;
+}
+void ProcessState::closeOut() {
+  _internals::closeFile(properties.descriptors->out);
+  properties.descriptors->out = NAS_INVALID_FILE_HANDLE;
+}
+void ProcessState::closeErr() {
+  _internals::closeFile(properties.descriptors->err);
+  properties.descriptors->err = NAS_INVALID_FILE_HANDLE;
+}
+void ProcessState::closeProc() {
+  if constexpr (current_platform::isWindows) {
+    _internals::closeFile(properties.proc);
+  }
+  properties.proc = NAS_INVALID_FILE_HANDLE;
+}
+bool ProcessState::isDrainedAndFinished() {
+  return exitStatus.has_value() && (!properties.descriptors.has_value() ||
+                                    (isOutClosed() && isErrClosed()));
+}
 
 namespace platform_utils {
 ErrorNum getLastError() {
@@ -542,30 +521,30 @@ AsyncProperties Command::runAsync(RunOptions options) {
                                                   .err = childStdErrRead}
               : std::optional<AsyncProperties::AsyncDescriptors>{}};
 #elif defined(__unix__)
-  int fdOut[2] = {PS_INVALID_FILE_HANDLE, PS_INVALID_FILE_HANDLE};
-  int fdErr[2] = {PS_INVALID_FILE_HANDLE, PS_INVALID_FILE_HANDLE};
-  int fdIn[2] = {PS_INVALID_FILE_HANDLE, PS_INVALID_FILE_HANDLE};
+  int fdOut[2] = {NAS_INVALID_FILE_HANDLE, NAS_INVALID_FILE_HANDLE};
+  int fdErr[2] = {NAS_INVALID_FILE_HANDLE, NAS_INVALID_FILE_HANDLE};
+  int fdIn[2] = {NAS_INVALID_FILE_HANDLE, NAS_INVALID_FILE_HANDLE};
   int pid = 0;
   const bool redirect = options.redirect;
   const bool redirectIn = options.redirectIn;
   try {
     if (redirectIn)
-      if (pipe(fdIn) == PS_INVALID_FILE_HANDLE)
-        throw Exception("Failed to create stdin pipe");
+      if (pipe(fdIn) == -1)
+        throw PlatformException("Failed to create stdin pipe");
 
-    if (redirect && pipe(fdOut) == PS_INVALID_FILE_HANDLE) {
+    if (redirect && pipe(fdOut) == -1) {
       if (redirectIn) {
         close(fdIn[0]);
         close(fdIn[1]);
       }
-      throw Exception("Failed to create stdout pipe");
+      throw PlatformException("Failed to create stdout pipe");
     }
 
-    if (redirect && pipe(fdErr) == PS_INVALID_FILE_HANDLE) {
+    if (redirect && pipe(fdErr) == -1) {
       close(fdIn[0]);
       close(fdIn[1]);
 
-      throw Exception("Failed to create stderr pipe");
+      throw PlatformException("Failed to create stderr pipe");
     }
 
     pid = fork();
@@ -580,7 +559,7 @@ AsyncProperties Command::runAsync(RunOptions options) {
         close(fdErr[0]);
         close(fdErr[1]);
       }
-      throw Exception("Failed to fork child");
+      throw PlatformException("Failed to fork child");
     }
     if (pid == 0) {
       if (redirectIn) {
@@ -606,9 +585,10 @@ AsyncProperties Command::runAsync(RunOptions options) {
         dup2(fdErr[1], STDERR_FILENO);
         close(fdErr[1]);
       }
-      int result = execvp(args[0], args.data());
-      perror("execvp");
-      exit(1);
+      if (execvp(args[0], args.data()) == -1) {
+        throw PlatformException("execvp");
+      }
+      std::unreachable();
     }
     if (redirectIn) {
       close(fdIn[0]);
@@ -641,7 +621,7 @@ AsyncProperties Command::runAsync(RunOptions options) {
 #endif
 }
 ProcessResult Command::wait(AsyncProperties properties, int delayMili) {
-  _internals::ProcessState state = {.properties = properties};
+  ProcessState state = {.properties = properties};
   while (true) {
     _internals::updateProcState(state);
     if (state.isDrainedAndFinished()) {
@@ -665,7 +645,7 @@ ProcessResult Command::run(RunOptions options) {
 
 std::optional<int> getExitStatus(ProcHandle proc, bool async) {
 #if defined(_WIN32)
-  if (proc == PS_INVALID_FILE_HANDLE) {
+  if (proc == NAS_INVALID_FILE_HANDLE) {
     throw Exception("Invalid process handle");
   }
 
@@ -694,8 +674,7 @@ std::optional<int> getExitStatus(ProcHandle proc, bool async) {
   pid_t result = waitpid(proc, &waitStatus, async ? WNOHANG : 0);
   if (result < 0) {
     if (errno == EINTR || errno == ECHILD) return std::nullopt;
-    throw Exception(
-        std::format("Failed to wait for process, err : {}", strerror(errno)));
+    throw PlatformException("waitpid");
   }
   if (async && result == 0) {
     return std::nullopt;
@@ -712,17 +691,17 @@ std::optional<int> getExitStatus(ProcHandle proc, bool async) {
 
 std::vector<ProcessResult> waitAll(std::vector<AsyncProperties> properties) {
   if (properties.empty()) return {};
-  std::vector<_internals::ProcessState> procStates =
+  std::vector<ProcessState> procStates =
       properties |
       std::views::transform(
-          [](AsyncProperties &procProperties) -> _internals::ProcessState {
-            return _internals::ProcessState{.properties = procProperties};
+          [](AsyncProperties &procProperties) -> ProcessState {
+            return ProcessState{.properties = procProperties};
           }) |
       std::ranges::to<std::vector>();
   while (true) {
     bool finished = true;
     for (size_t index = 0; index < procStates.size(); ++index) {
-      _internals::ProcessState &state = procStates[index];
+      ProcessState &state = procStates[index];
       if (state.isDrainedAndFinished()) continue;
       finished = false;
       _internals::updateProcState(state);
@@ -735,7 +714,7 @@ std::vector<ProcessResult> waitAll(std::vector<AsyncProperties> properties) {
   }
   std::vector<ProcessResult> results;
   for (size_t index = 0; index < procStates.size(); ++index) {
-    _internals::ProcessState &state = procStates[index];
+    ProcessState &state = procStates[index];
     results.push_back({.exitStatus = state.exitStatus.value(),
                        .out = std::move(state.outAppend),
                        .err = std::move(state.errAppend)});

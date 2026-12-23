@@ -1,15 +1,13 @@
+#include <format>
 #include <iostream>
 #include <map>
 #include <optional>
 #include <string>
 #include <unordered_set>
-#include <utility>
 #include <vector>
 
 #if defined(_WIN32)
 #include <windows.h>
-#elif defined(__unix__)
-#include <aio.h>
 #endif
 
 namespace nas {
@@ -25,9 +23,9 @@ using FileHandle = HANDLE;
 #endif
 
 #if defined(__unix__)
-const FileHandle PS_INVALID_FILE_HANDLE = -1;
+const FileHandle NAS_INVALID_FILE_HANDLE = -1;
 #elif defined(_WIN32)
-const FileHandle PS_INVALID_FILE_HANDLE = INVALID_HANDLE_VALUE;
+const FileHandle NAS_INVALID_FILE_HANDLE = INVALID_HANDLE_VALUE;
 #endif
 
 namespace current_platform {
@@ -208,12 +206,28 @@ struct ProcessKilledException : Exception {
 
 struct AsyncProperties {
   struct AsyncDescriptors {
-    FileHandle out = PS_INVALID_FILE_HANDLE;
-    FileHandle err = PS_INVALID_FILE_HANDLE;
+    FileHandle out = NAS_INVALID_FILE_HANDLE;
+    FileHandle err = NAS_INVALID_FILE_HANDLE;
   };
 
   ProcHandle proc;
   std::optional<AsyncDescriptors> descriptors;
+};
+
+struct ProcessState {
+  AsyncProperties properties;
+  std::optional<int> exitStatus;
+  std::string outAppend;
+  std::string errAppend;
+
+  bool isOutClosed();
+  bool isErrClosed();
+
+  void closeOut();
+  void closeErr();
+  void closeProc();
+
+  bool isDrainedAndFinished();
 };
 
 struct ProcessResult {
@@ -261,8 +275,6 @@ std::optional<int> getExitStatus(ProcHandle proc, bool async = true);
 std::vector<ProcessResult> waitAll(std::vector<AsyncProperties> properties);
 
 std::vector<ProcessResult> runAll(std::vector<Command> commands,
-                                  RunOptions options = RunOptions{
-                                      .redirect = true,
-                                  });
+                                  RunOptions options = {});
 
 } // namespace nas
