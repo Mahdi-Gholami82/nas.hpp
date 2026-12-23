@@ -710,12 +710,19 @@ std::optional<int> getExitStatus(ProcHandle proc, bool async) {
 #endif
 }
 
-void updateProcStatesContinuously(std::vector<_internals::ProcessState> &states,
-                                  int delayMili = 10) {
+std::vector<ProcessResult> waitAll(std::vector<AsyncProperties> properties) {
+  if (properties.empty()) return {};
+  std::vector<_internals::ProcessState> procStates =
+      properties |
+      std::views::transform(
+          [](AsyncProperties &procProperties) -> _internals::ProcessState {
+            return _internals::ProcessState{.properties = procProperties};
+          }) |
+      std::ranges::to<std::vector>();
   while (true) {
     bool finished = true;
-    for (size_t index = 0; index < states.size(); ++index) {
-      _internals::ProcessState &state = states[index];
+    for (size_t index = 0; index < procStates.size(); ++index) {
+      _internals::ProcessState &state = procStates[index];
       if (state.isDrainedAndFinished()) continue;
       finished = false;
       _internals::updateProcState(state);
@@ -724,23 +731,11 @@ void updateProcStatesContinuously(std::vector<_internals::ProcessState> &states,
       }
     }
     if (finished) break;
-    std::this_thread::sleep_for(std::chrono::milliseconds(delayMili));
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
   }
-}
-
-std::vector<ProcessResult> waitAll(std::vector<AsyncProperties> properties) {
-  if (properties.empty()) return {};
-  std::vector<_internals::ProcessState> processStates =
-      properties |
-      std::views::transform(
-          [](AsyncProperties &procProperties) -> _internals::ProcessState {
-            return _internals::ProcessState{.properties = procProperties};
-          }) |
-      std::ranges::to<std::vector>();
-  updateProcStatesContinuously(processStates);
   std::vector<ProcessResult> results;
-  for (size_t index = 0; index < processStates.size(); ++index) {
-    _internals::ProcessState &state = processStates[index];
+  for (size_t index = 0; index < procStates.size(); ++index) {
+    _internals::ProcessState &state = procStates[index];
     results.push_back({.exitStatus = state.exitStatus.value(),
                        .out = std::move(state.outAppend),
                        .err = std::move(state.errAppend)});
