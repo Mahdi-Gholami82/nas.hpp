@@ -17,11 +17,6 @@
 
 namespace nas {
 
-// private block
-namespace {
-using namespace logging;
-}
-
 namespace _internals {
 #if defined(__unix__)
 using BufferSize = size_t;
