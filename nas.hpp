@@ -1,3 +1,6 @@
+#if !defined(INCLUDED_NAS_H)
+#define INCLUDED_NAS_H
+
 #include <format>
 #include <iostream>
 #include <map>
@@ -278,3 +281,5 @@ std::vector<ProcessResult> runAll(std::vector<Command> commands,
                                   RunOptions options = {});
 
 } // namespace nas
+
+#endif
