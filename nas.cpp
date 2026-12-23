@@ -165,18 +165,18 @@ void closeFile(FileHandle file) {
 }
 
 void updateProcState(ProcessState &state) {
-  AsyncProperties::AsyncDescriptors &decriptors =
-      state.properties.descriptors.value();
+  std::optional<AsyncProperties::AsyncDescriptors> &descriptors =
+      state.properties.descriptors;
   std::optional<int> exitStatus = getExitStatus(state.properties.proc);
   if (exitStatus.has_value()) {
     state.exitStatus = *exitStatus;
   }
-  if (!state.isOutClosed() &&
-      peekAndTryDrain(decriptors.out, state.outAppend) &&
+  if (!state.isOutClosed() && descriptors.has_value() &&
+      peekAndTryDrain(descriptors->out, state.outAppend) &&
       state.exitStatus.has_value())
     state.closeOut();
-  if (!state.isErrClosed() &&
-      peekAndTryDrain(decriptors.err, state.errAppend) &&
+  if (!state.isErrClosed() && descriptors.has_value() &&
+      peekAndTryDrain(descriptors->err, state.errAppend) &&
       state.exitStatus.has_value())
     state.closeErr();
 }
