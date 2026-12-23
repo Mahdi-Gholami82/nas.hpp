@@ -15,16 +15,18 @@ int main() {
   std::string libName = "nas";
   std::string implMacName = "NAS_IMPLEMENTATION";
   std::filesystem::path basePath{"./"};
-  std::string header = readFile(basePath / (libName + ".hpp"));
-  std::string source = readFile(basePath / (libName + ".cpp"));
 
   std::stringstream stream;
-  stream << header << '\n';
+  stream << readFile(basePath / (libName + ".hpp")) << '\n';
   stream << "#if defined(" << implMacName << ")\n"
-         << source << '\n'
+         << readFile(basePath / (libName + ".cpp")) << '\n'
          << "#endif //" << "    " << implMacName << '\n';
 
-  std::ofstream out{basePath / "out.hpp"};
+  stream << '\n';
+
+  stream << "/*\n" << readFile(basePath / "LICENSE") << "*/\n";
+
+  std::ofstream out{basePath / "out2.hpp"};
   stream >> out.rdbuf();
   return 0;
 }
