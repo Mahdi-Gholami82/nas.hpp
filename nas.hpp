@@ -30,8 +30,8 @@ const FileHandle PS_INVALID_FILE_HANDLE = -1;
 const FileHandle PS_INVALID_FILE_HANDLE = INVALID_HANDLE_VALUE;
 #endif
 
-namespace CurrentPlatform {
-enum struct Platform { windows, linux, mac, posix };
+namespace current_platform {
+enum struct Platform { windows, linux, mac, posix, freebsd, unknown };
 
 #if defined(_WIN32)
 constexpr Platform platform = Platform::windows;
@@ -45,16 +45,21 @@ constexpr Platform platform = Platform::linux;
 #elif defined(__unix__)
 constexpr Platform platform = Platform::posix;
 
+#elif defined(__FreeBSD__)
+constexpr Platform platform = Platform::freebsd;
+
 #else
-#error Unsupported platform
+constexpr Platform platform = Platform::unknown;
 #endif
 
 constexpr bool isWindows = platform == Platform::windows;
 constexpr bool isMac = platform == Platform::mac;
 constexpr bool isLinux = platform == Platform::linux;
 constexpr bool isPosix = isMac || isLinux || platform == Platform::posix;
+constexpr bool isFreeBSD = platform == Platform::freebsd;
+constexpr bool isUnknown = platform == Platform::unknown;
 
-}; // namespace CurrentPlatform
+}; // namespace current_platform
 
 namespace logging {
 

@@ -207,9 +207,9 @@ struct ProcessState {
     properties.descriptors->err = PS_INVALID_FILE_HANDLE;
   }
   void closeProc() {
-#if defined(_WIN32)
-    _internals::closeFile(properties.proc);
-#endif
+    if constexpr (current_platform::isWindows) {
+      _internals::closeFile(properties.proc);
+    }
     properties.proc = PS_INVALID_FILE_HANDLE;
   }
 
