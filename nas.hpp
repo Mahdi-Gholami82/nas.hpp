@@ -43,11 +43,11 @@ constexpr Platform platform = Platform::mac;
 #elif defined(__linux__)
 constexpr Platform platform = Platform::linux;
 
-#elif defined(__unix__)
-constexpr Platform platform = Platform::posix;
-
 #elif defined(__FreeBSD__)
 constexpr Platform platform = Platform::freebsd;
+
+#elif defined(__unix__)
+constexpr Platform platform = Platform::posix;
 
 #else
 constexpr Platform platform = Platform::unknown;
@@ -56,8 +56,9 @@ constexpr Platform platform = Platform::unknown;
 constexpr bool isWindows = platform == Platform::windows;
 constexpr bool isMac = platform == Platform::mac;
 constexpr bool isLinux = platform == Platform::linux;
-constexpr bool isPosix = isMac || isLinux || platform == Platform::posix;
 constexpr bool isFreeBSD = platform == Platform::freebsd;
+constexpr bool isPosix =
+    isMac || isLinux || isFreeBSD || platform == Platform::posix;
 constexpr bool isUnknown = platform == Platform::unknown;
 
 }; // namespace current_platform
