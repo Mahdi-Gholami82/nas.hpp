@@ -391,6 +391,8 @@ extern const Logger logger = Logger();
 Exception::Exception(std::string message)
     : message(std::move(message)), whatStr(this->message) {};
 
+LogicalException::LogicalException(std::string message) : Exception(message) {}
+
 PlatformException::PlatformException(std::string message, ErrorNum error)
     : Exception(std::move(message)), error(error) {
   errorText = platform_utils::getErrorMessage(this->error);
@@ -407,42 +409,53 @@ const char *Exception::what() const throw() { return whatStr.c_str(); }
 // Command
 // ******************
 Command::Command() {}
-Command::Command(std::initializer_list<std::string> array) : array(array) {}
-Command::Command(std::vector<std::string> array) : array(std::move(array)) {}
+Command::Command(std::initializer_list<std::string> array) : items(array) {}
+Command::Command(std::vector<std::string> array) : items(std::move(array)) {}
 
 template <typename... Args>
-  requires(std::constructible_from<std::string, Args &&> && ...)
+  requires(std::convertible_to<Args, std::string> && ...)
 void Command::append(Args &&...values) {
-  (array.push_back(std::forward<Args>(values)), ...);
+  (items.push_back(std::forward<Args>(values)), ...);
 }
 
 void Command::append(std::initializer_list<std::string> values) {
-  array.insert(array.end(), values.begin(), values.end());
+  items.insert(items.end(), values.begin(), values.end());
 }
 
-void Command::append(std::vector<std::string> &iterable) {
-  array.insert(array.end(), iterable.begin(), iterable.end());
+void Command::append(const std::vector<std::string> &values) {
+  if (&items == &values) {
+    std::vector<std::string> copy = values;
+    items.insert(items.end(), copy.begin(), copy.end());
+  } else {
+    items.insert(items.end(), values.begin(), values.end());
+  }
+}
+
+void Command::append(std::vector<std::string> &&values) {
+  if (&items == &values) {
+    throw LogicalException();
+  }
+  items.insert(items.end(), std::make_move_iterator(values.begin()),
+               std::make_move_iterator(values.end()));
 }
 
 Command &Command::operator+=(const Command &other) {
   if (this == &other) {
-    auto copy = array;
-    array.insert(array.end(), copy.begin(), copy.end());
+    append(std::vector<std::string>(other.items));
   } else {
-    array.insert(array.end(), other.array.begin(), other.array.end());
+    append(other.items);
   }
-
   return *this;
 }
 
-Command Command::operator+(const Command &other) {
+Command Command::operator+(const Command &other) const {
   Command result = *this;
   result += other;
   return result;
 }
 
 std::string Command::join() {
-  return array | std::views::join_with(' ') | std::ranges::to<std::string>();
+  return items | std::views::join_with(' ') | std::ranges::to<std::string>();
 }
 
 AsyncProperties Command::runAsync(RunOptions options) {
@@ -458,18 +471,18 @@ AsyncProperties Command::runAsync(RunOptions options) {
 
   if (options.redirectIn) {
     _internals::windows::createNamedPipes(
-        std::format(R"(\\.\pipe\In-{}-{})", array[0],
+        std::format(R"(\\.\pipe\In-{}-{})", items[0],
                     _internals::windows::genUUID()),
         childStdInWrite, childStdInRead, false);
   }
 
   if (options.redirect) {
     _internals::windows::createNamedPipes(
-        std::format(R"(\\.\pipe\Out-{}-{})", array[0],
+        std::format(R"(\\.\pipe\Out-{}-{})", items[0],
                     _internals::windows::genUUID()),
         childStdOutRead, childStdOutWrite, true);
     _internals::windows::createNamedPipes(
-        std::format(R"(\\.\pipe\Err-{}-{})", array[0],
+        std::format(R"(\\.\pipe\Err-{}-{})", items[0],
                     _internals::windows::genUUID()),
         childStdErrRead, childStdErrWrite, true);
   }
@@ -488,7 +501,7 @@ AsyncProperties Command::runAsync(RunOptions options) {
       options.redirectIn ? childStdInRead : GetStdHandle(STD_INPUT_HANDLE);
   siStartInfo.dwFlags |= STARTF_USESTDHANDLES;
 
-  std::string quoted = _internals::windows::quoteCommandLineArguments(array);
+  std::string quoted = _internals::windows::quoteCommandLineArguments(items);
 
   if (options.redirectIn) {
     _internals::writeEnd(childStdInWrite, options.in);

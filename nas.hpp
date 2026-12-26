@@ -197,6 +197,10 @@ struct Exception : std::exception {
   std::string whatStr;
 };
 
+struct LogicalException : Exception {
+  LogicalException(std::string message = "");
+};
+
 struct PlatformException : Exception {
   PlatformException(std::string message = "",
                     ErrorNum error = platform_utils::getLastError());
@@ -248,20 +252,20 @@ struct RunOptions {
 
 struct Command {
   Command();
-  Command(std::initializer_list<std::string> array);
-  Command(std::vector<std::string> array);
-  std::vector<std::string> array = {};
+  Command(std::initializer_list<std::string> items);
+  Command(std::vector<std::string> items);
+  std::vector<std::string> items = {};
 
   template <typename... Args>
-    requires(std::constructible_from<std::string, Args &&> && ...)
+    requires(std::convertible_to<Args, std::string> && ...)
   void append(Args &&...values);
 
   void append(std::initializer_list<std::string> values);
-  void append(std::vector<std::string> &iterable);
+  void append(const std::vector<std::string> &items);
+  void append(std::vector<std::string> &&items);
 
   Command &operator+=(const Command &other);
-
-  Command operator+(const Command &other);
+  Command operator+(const Command &other) const;
 
   std::string join();
 
