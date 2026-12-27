@@ -164,23 +164,6 @@ void closeFile(FileHandle file) {
 #endif
 }
 
-void updateProcState(ProcessState &state) {
-  std::optional<AsyncProperties::AsyncDescriptors> &descriptors =
-      state.properties.descriptors;
-  std::optional<int> exitStatus = getExitStatus(state.properties.proc);
-  if (exitStatus.has_value()) {
-    state.exitStatus = *exitStatus;
-  }
-  if (!state.isOutClosed() && descriptors.has_value() &&
-      peekAndTryDrain(descriptors->out, state.outAppend) &&
-      state.exitStatus.has_value())
-    state.closeOut();
-  if (!state.isErrClosed() && descriptors.has_value() &&
-      peekAndTryDrain(descriptors->err, state.errAppend) &&
-      state.exitStatus.has_value())
-    state.closeErr();
-}
-
 #if defined(__unix__)
 #elif defined(_WIN32)
 namespace windows {
@@ -578,7 +561,7 @@ AsyncProperties Command::runAsync(RunOptions options) {
         close(fdErr[0]);
       }
       std::vector<char *> args =
-          array | std::views::transform([](const std::string &element) {
+          items | std::views::transform([](const std::string &element) {
             return const_cast<char *>(element.data());
           }) |
           std::ranges::to<std::vector>();
@@ -631,7 +614,7 @@ AsyncProperties Command::runAsync(RunOptions options) {
 ProcessResult Command::wait(AsyncProperties properties, int delayMili) {
   ProcessState state = {.properties = properties};
   while (true) {
-    _internals::updateProcState(state);
+    updateProcState(state);
     if (state.isDrainedAndFinished()) {
       state.closeProc();
       break;
@@ -697,6 +680,23 @@ std::optional<int> getExitStatus(ProcHandle proc, bool async) {
 #endif
 }
 
+void updateProcState(ProcessState &state) {
+  std::optional<AsyncProperties::AsyncDescriptors> &descriptors =
+      state.properties.descriptors;
+  std::optional<int> exitStatus = getExitStatus(state.properties.proc);
+  if (exitStatus.has_value()) {
+    state.exitStatus = *exitStatus;
+  }
+  if (!state.isOutClosed() && descriptors.has_value() &&
+      _internals::peekAndTryDrain(descriptors->out, state.outAppend) &&
+      state.exitStatus.has_value())
+    state.closeOut();
+  if (!state.isErrClosed() && descriptors.has_value() &&
+      _internals::peekAndTryDrain(descriptors->err, state.errAppend) &&
+      state.exitStatus.has_value())
+    state.closeErr();
+}
+
 std::vector<ProcessResult> waitAll(std::vector<AsyncProperties> properties) {
   if (properties.empty()) return {};
   std::vector<ProcessState> procStates =
@@ -712,7 +712,7 @@ std::vector<ProcessResult> waitAll(std::vector<AsyncProperties> properties) {
       ProcessState &state = procStates[index];
       if (state.isDrainedAndFinished()) continue;
       finished = false;
-      _internals::updateProcState(state);
+      updateProcState(state);
       if (state.isDrainedAndFinished()) {
         state.closeProc();
       }

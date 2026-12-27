@@ -276,6 +276,8 @@ struct Command {
   ProcessResult run(RunOptions options = {});
 };
 
+void updateProcState(ProcessState &state);
+
 void waitAll();
 
 std::optional<int> getExitStatus(ProcHandle proc, bool async = true);
