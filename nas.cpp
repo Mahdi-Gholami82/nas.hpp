@@ -424,21 +424,6 @@ void Command::append(std::vector<std::string> &&values) {
                std::make_move_iterator(values.end()));
 }
 
-Command &Command::operator+=(const Command &other) {
-  if (this == &other) {
-    append(std::vector<std::string>(other.items));
-  } else {
-    append(other.items);
-  }
-  return *this;
-}
-
-Command Command::operator+(const Command &other) const {
-  Command result = *this;
-  result += other;
-  return result;
-}
-
 std::string Command::join() {
   return items | std::views::join_with(' ') | std::ranges::to<std::string>();
 }

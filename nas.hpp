@@ -284,9 +284,6 @@ struct Command {
   void append(const std::vector<std::string> &items);
   void append(std::vector<std::string> &&items);
 
-  Command &operator+=(const Command &other);
-  Command operator+(const Command &other) const;
-
   /// get the command as a single string
   std::string join();
 
