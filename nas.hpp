@@ -285,7 +285,7 @@ struct Command {
   void append(std::vector<std::string> &&items);
 
   /// get the command as a single string
-  std::string join();
+  std::string join() const;
 
   /// run a command asynchronously
   AsyncProperties runAsync(RunOptions options = {});
@@ -321,5 +321,18 @@ using namespace nas;
 using namespace process;
 using logging::logger;
 } // namespace nas_common_stripped
+
+template <class CharT> struct std::formatter<nas::process::Command, CharT> {
+  template <typename FormatParseContext>
+  constexpr auto parse(FormatParseContext &parseContext) {
+    return parseContext.begin();
+  }
+
+  template <typename FormatContext>
+  std::string format(const nas::process::Command &command,
+                     FormatContext &formatContext) const {
+    return command.join();
+  }
+};
 
 #endif

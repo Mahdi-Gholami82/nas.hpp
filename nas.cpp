@@ -424,7 +424,7 @@ void Command::append(std::vector<std::string> &&values) {
                std::make_move_iterator(values.end()));
 }
 
-std::string Command::join() {
+std::string Command::join() const {
   return items | std::views::join_with(' ') | std::ranges::to<std::string>();
 }
 
