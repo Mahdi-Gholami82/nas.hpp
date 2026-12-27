@@ -236,35 +236,6 @@ std::string quoteCommandLineArguments(std::vector<std::string> arguments) {
 #endif
 } // namespace _internals
 
-// ******************
-// ProcessState
-// ******************
-
-bool ProcessState::isOutClosed() {
-  return properties.descriptors->out == NAS_INVALID_FILE_HANDLE;
-}
-bool ProcessState::isErrClosed() {
-  return properties.descriptors->err == NAS_INVALID_FILE_HANDLE;
-}
-void ProcessState::closeOut() {
-  _internals::closeFile(properties.descriptors->out);
-  properties.descriptors->out = NAS_INVALID_FILE_HANDLE;
-}
-void ProcessState::closeErr() {
-  _internals::closeFile(properties.descriptors->err);
-  properties.descriptors->err = NAS_INVALID_FILE_HANDLE;
-}
-void ProcessState::closeProc() {
-  if constexpr (current_platform::isWindows) {
-    _internals::closeFile(properties.proc);
-  }
-  properties.proc = NAS_INVALID_FILE_HANDLE;
-}
-bool ProcessState::isDrainedAndFinished() {
-  return exitStatus.has_value() && (!properties.descriptors.has_value() ||
-                                    (isOutClosed() && isErrClosed()));
-}
-
 namespace platform_utils {
 ErrorNum getLastError() {
 #if defined(_WIN32)
@@ -300,6 +271,23 @@ std::string getErrorMessage(ErrorNum error) {
 #endif
 }
 } // namespace platform_utils
+
+// ******************
+// Exception
+// ******************
+Exception::Exception(std::string message)
+    : message(std::move(message)), whatStr(this->message) {};
+
+const char *Exception::what() const throw() { return whatStr.c_str(); }
+
+LogicalException::LogicalException(std::string message) : Exception(message) {}
+
+PlatformException::PlatformException(std::string message, ErrorNum error)
+    : Exception(std::move(message)), error(error) {
+  errorText = platform_utils::getErrorMessage(this->error);
+  whatStr = std::format("{}:\nerror num: {}\nerror text:\n{}", this->message,
+                        this->error, errorText);
+};
 
 namespace logging {
 
@@ -368,25 +356,38 @@ extern const Logger logger = Logger();
 
 } // namespace logging
 
-// ******************
-// Exception
-// ******************
-Exception::Exception(std::string message)
-    : message(std::move(message)), whatStr(this->message) {};
-
-LogicalException::LogicalException(std::string message) : Exception(message) {}
-
-PlatformException::PlatformException(std::string message, ErrorNum error)
-    : Exception(std::move(message)), error(error) {
-  errorText = platform_utils::getErrorMessage(this->error);
-  whatStr = std::format("{}:\nerror num: {}\nerror text:\n{}", this->message,
-                        this->error, errorText);
-};
-
+namespace process {
 ProcessKilledException::ProcessKilledException(int signal)
     : Exception(std::format("Process killed with signal {}", signal)) {}
 
-const char *Exception::what() const throw() { return whatStr.c_str(); }
+// ******************
+// ProcessState
+// ******************
+
+bool ProcessState::isOutClosed() {
+  return properties.descriptors->out == NAS_INVALID_FILE_HANDLE;
+}
+bool ProcessState::isErrClosed() {
+  return properties.descriptors->err == NAS_INVALID_FILE_HANDLE;
+}
+void ProcessState::closeOut() {
+  _internals::closeFile(properties.descriptors->out);
+  properties.descriptors->out = NAS_INVALID_FILE_HANDLE;
+}
+void ProcessState::closeErr() {
+  _internals::closeFile(properties.descriptors->err);
+  properties.descriptors->err = NAS_INVALID_FILE_HANDLE;
+}
+void ProcessState::closeProc() {
+  if constexpr (current_platform::isWindows) {
+    _internals::closeFile(properties.proc);
+  }
+  properties.proc = NAS_INVALID_FILE_HANDLE;
+}
+bool ProcessState::isDrainedAndFinished() {
+  return exitStatus.has_value() && (!properties.descriptors.has_value() ||
+                                    (isOutClosed() && isErrClosed()));
+}
 
 // ******************
 // Command
@@ -630,10 +631,6 @@ ProcessResult Command::run(RunOptions options) {
   return wait(runAsync(options));
 };
 
-// ******************
-// Free Functions
-// ******************
-
 std::optional<int> getExitStatus(ProcHandle proc, bool async) {
 #if defined(_WIN32)
   if (proc == NAS_INVALID_FILE_HANDLE) {
@@ -741,4 +738,5 @@ std::vector<ProcessResult> runAll(std::vector<Command> commands,
       std::ranges::to<std::vector>());
 }
 
+} // namespace process
 } // namespace nas

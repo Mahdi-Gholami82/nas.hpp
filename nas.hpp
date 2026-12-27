@@ -31,6 +31,31 @@ const FileHandle NAS_INVALID_FILE_HANDLE = -1;
 const FileHandle NAS_INVALID_FILE_HANDLE = INVALID_HANDLE_VALUE;
 #endif
 
+namespace platform_utils {
+ErrorNum getLastError();
+std::string getErrorMessage(ErrorNum error);
+} // namespace platform_utils
+
+struct Exception : std::exception {
+  Exception(std::string message = "");
+  std::string message;
+
+  const char *what() const throw() override;
+
+  std::string whatStr;
+};
+
+struct LogicalException : Exception {
+  LogicalException(std::string message = "");
+};
+
+struct PlatformException : Exception {
+  PlatformException(std::string message = "",
+                    ErrorNum error = platform_utils::getLastError());
+  std::string errorText;
+  ErrorNum error;
+};
+
 namespace current_platform {
 enum struct Platform { windows, linux, mac, posix, freebsd, unknown };
 
@@ -183,31 +208,7 @@ extern const Logger logger;
 
 } // namespace logging
 
-namespace platform_utils {
-ErrorNum getLastError();
-std::string getErrorMessage(ErrorNum error);
-} // namespace platform_utils
-
-struct Exception : std::exception {
-  Exception(std::string message = "");
-  std::string message;
-
-  const char *what() const throw() override;
-
-  std::string whatStr;
-};
-
-struct LogicalException : Exception {
-  LogicalException(std::string message = "");
-};
-
-struct PlatformException : Exception {
-  PlatformException(std::string message = "",
-                    ErrorNum error = platform_utils::getLastError());
-  std::string errorText;
-  ErrorNum error;
-};
-
+namespace process {
 struct ProcessKilledException : Exception {
   ProcessKilledException(int signal);
 };
@@ -287,6 +288,14 @@ std::vector<ProcessResult> waitAll(std::vector<AsyncProperties> properties);
 std::vector<ProcessResult> runAll(std::vector<Command> commands,
                                   RunOptions options = {});
 
+} // namespace process
+
 } // namespace nas
+
+namespace nas_common_stripped {
+using namespace nas;
+using namespace process;
+using logging::logger;
+} // namespace nas_common_stripped
 
 #endif
