@@ -8,7 +8,7 @@ if you want to use this as an stb style single header library you have to compil
 g++ gen_single_header.cpp -o out
 ```
 
-> You may want to rename the generated file to something else.
+> you may want to rename the generated file to something else.
 
 ### Minimal example
 
@@ -20,7 +20,9 @@ using namespace nas_common_stripped;
 
 int main() {
   Command command{"echo", "hello", "world"};
-  command.run();
+  logger.info("running command : \"{}\"", command.join());
+  ProcessResult result = command.run();
+  logger.info("process exited with code : {}", result.exitStatus);
   return 0;
 }
 ```
