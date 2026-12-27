@@ -20,7 +20,7 @@ using namespace nas_common_stripped;
 
 int main() {
   Command command{"echo", "hello", "world"};
-  logger.info("running command : \"{}\"", command.join());
+  logger.info("running command : \"{}\"", command);
   ProcessResult result = command.run();
   logger.info("process exited with code : {}", result.exitStatus);
   return 0;
