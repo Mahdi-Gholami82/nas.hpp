@@ -18,6 +18,7 @@
 namespace nas {
 
 namespace _internals {
+using namespace process;
 #if defined(__unix__)
 using BufferSize = size_t;
 #elif defined(_WIN32)

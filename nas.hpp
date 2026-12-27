@@ -17,18 +17,8 @@ namespace nas {
 
 #if defined(__unix__)
 using ErrorNum = int;
-using ProcHandle = pid_t;
-using FileHandle = int;
 #elif defined(_WIN32)
 using ErrorNum = DWORD;
-using ProcHandle = HANDLE;
-using FileHandle = HANDLE;
-#endif
-
-#if defined(__unix__)
-const FileHandle NAS_INVALID_FILE_HANDLE = -1;
-#elif defined(_WIN32)
-const FileHandle NAS_INVALID_FILE_HANDLE = INVALID_HANDLE_VALUE;
 #endif
 
 namespace platform_utils {
@@ -209,6 +199,20 @@ extern const Logger logger;
 } // namespace logging
 
 namespace process {
+#if defined(__unix__)
+using ProcHandle = pid_t;
+using FileHandle = int;
+#elif defined(_WIN32)
+using ProcHandle = HANDLE;
+using FileHandle = HANDLE;
+#endif
+
+#if defined(__unix__)
+const FileHandle NAS_INVALID_FILE_HANDLE = -1;
+#elif defined(_WIN32)
+const FileHandle NAS_INVALID_FILE_HANDLE = INVALID_HANDLE_VALUE;
+#endif
+
 struct ProcessKilledException : Exception {
   ProcessKilledException(int signal);
 };
