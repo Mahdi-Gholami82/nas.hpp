@@ -135,6 +135,7 @@ enum struct BackgroundColor {
   reset = 0x31
 };
 
+/// Uses ANSI escape codes to style a piece of text
 struct TextStyle {
   std::optional<ForeGroundColor> foreground;
   std::optional<BackgroundColor> backgoround;
@@ -217,16 +218,23 @@ struct ProcessKilledException : Exception {
   ProcessKilledException(int signal);
 };
 
+/// contains handles related to a running child process
 struct AsyncProperties {
+
+  /// contains stdout and stderr handles
   struct AsyncDescriptors {
     FileHandle out = NAS_INVALID_FILE_HANDLE;
     FileHandle err = NAS_INVALID_FILE_HANDLE;
   };
 
+  /// platform specific process handle
   ProcHandle proc;
+
+  /// contains stdout and stderr handles, has value if redirect was enabled
   std::optional<AsyncDescriptors> descriptors;
 };
 
+/// tracks the state of a process, used for waiting
 struct ProcessState {
   AsyncProperties properties;
   std::optional<int> exitStatus;
@@ -243,18 +251,25 @@ struct ProcessState {
   bool isDrainedAndFinished();
 };
 
+/// contains the data from a finished process
 struct ProcessResult {
   int exitStatus;
+
+  /// stdout string, empty if redirect was disabled
   std::string out;
+  /// stderr string, empty if redirect was disabled
   std::string err;
 };
 
+/// provided when running a child process
+/// used as an alternative to named arguments which is not supported by C++
 struct RunOptions {
   bool redirect = false;
   bool redirectIn = false;
   std::string in = "";
 };
 
+/// contains a vector of command strings
 struct Command {
   Command();
   Command(std::initializer_list<std::string> items);
@@ -272,23 +287,31 @@ struct Command {
   Command &operator+=(const Command &other);
   Command operator+(const Command &other) const;
 
+  /// get the command as a single string
   std::string join();
 
+  /// run a command asynchronously
   AsyncProperties runAsync(RunOptions options = {});
 
+  /// wait for the process to be finished and return the result
   ProcessResult wait(AsyncProperties properties, int delayMili = 10);
 
+  /// run and wait for a process immediatly, then return the result
+  /// synchronous
   ProcessResult run(RunOptions options = {});
 };
 
+/// updates the state of the process, used for waiting
 void updateProcState(ProcessState &state);
 
-void waitAll();
-
+/// try to get the exit status of a process, return `std::nullopt` if failed
+/// waits for the process to be finished if `async` is false
 std::optional<int> getExitStatus(ProcHandle proc, bool async = true);
 
+/// wait for one or more processes
 std::vector<ProcessResult> waitAll(std::vector<AsyncProperties> properties);
 
+/// run and wait for one or more processes
 std::vector<ProcessResult> runAll(std::vector<Command> commands,
                                   RunOptions options = {});
 
