@@ -329,9 +329,10 @@ template <class CharT> struct std::formatter<nas::process::Command, CharT> {
   }
 
   template <typename FormatContext>
-  std::string format(const nas::process::Command &command,
-                     FormatContext &formatContext) const {
-    return command.join();
+  auto format(const nas::process::Command &command,
+              FormatContext &formatContext) const {
+    return std::format_to(formatContext.out(), "{}", command.join());
+    ;
   }
 };
 
