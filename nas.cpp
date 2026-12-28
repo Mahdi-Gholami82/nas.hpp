@@ -6,35 +6,31 @@
 
 #if defined(_WIN32)
 #include <windows.h>
-#endif
-
-#if defined(__unix__)
+#else
 #include <cerrno>
 #include <cstring>
 #include <sys/ioctl.h>
 #include <sys/wait.h>
+#include <unistd.h>
 #endif
 
 namespace nas {
 
 namespace _internals {
 using namespace process;
-#if defined(__unix__)
-using BufferSize = size_t;
-#elif defined(_WIN32)
+
+#if defined(_WIN32)
 using BufferSize = DWORD;
 using TrackerHandle = OVERLAPPED;
+#else
+using BufferSize = size_t;
 #endif
 
 /// see how much data is available in a pipe
 BufferSize peekPipe(FileHandle pipe) {
   BufferSize bytesAvailable = 0;
 
-#if defined(__unix__)
-  if (ioctl(pipe, FIONREAD, &bytesAvailable) == -1) {
-    throw PlatformException("peekPipe fd:");
-  }
-#elif defined(_WIN32)
+#if defined(_WIN32)
   if (!PeekNamedPipe(pipe, nullptr, 0, nullptr, &bytesAvailable, nullptr)) {
 
     DWORD error = GetLastError();
@@ -42,6 +38,10 @@ BufferSize peekPipe(FileHandle pipe) {
       return 0;
     }
     throw PlatformException("peekPipe", error);
+  }
+#else
+  if (ioctl(pipe, FIONREAD, &bytesAvailable) == -1) {
+    throw PlatformException("peekPipe fd:");
   }
 #endif
   return bytesAvailable;
@@ -84,7 +84,7 @@ BufferSize readEnd(FileHandle file, std::string &readStr,
       if (totalRead == *availableSize) return totalRead;
       buffer.resize(*availableSize - totalRead);
     }
-#elif defined(__unix__)
+#else
     ssize_t bytesRead = read(file, buffer.data(), buffer.size());
     if (bytesRead > 0) {
       readStr.append(buffer.data(), static_cast<size_t>(bytesRead));
@@ -128,7 +128,7 @@ void writeEnd(FileHandle file, std::string text) {
     }
     totalWritten += written;
   }
-#elif defined(__unix__)
+#else
   size_t totalWritten = 0;
 
   while (totalWritten < text.size()) {
@@ -159,14 +159,13 @@ bool peekAndTryDrain(FileHandle pipeHandle, std::string &strAppend) {
 void closeFile(FileHandle file) {
 #if defined(_WIN32)
   if (!CloseHandle(file)) throw PlatformException("Failed to close file");
-#elif defined(__unix__)
+#else
   if (close(file) < 0)
     throw PlatformException("Failed to close file " + std::to_string(file));
 #endif
 }
 
-#if defined(__unix__)
-#elif defined(_WIN32)
+#if defined(_WIN32)
 namespace windows {
 void createNamedPipes(const std::string name, HANDLE &serverHandle,
                       HANDLE &clientHandle, bool inBound) {
@@ -241,7 +240,7 @@ namespace platform_utils {
 ErrorNum getLastError() {
 #if defined(_WIN32)
   return GetLastError();
-#elif defined(__unix__)
+#else
   return errno;
 #endif
 }
@@ -265,7 +264,7 @@ std::string getErrorMessage(ErrorNum error) {
   errorString = std::string(messageBuffer, messageSize);
   LocalFree(messageBuffer);
   return errorString;
-#elif defined(__unix__)
+#else
   if (error == 0) return "";
 
   return strerror(error);
@@ -498,7 +497,7 @@ AsyncProperties Command::runAsync(RunOptions options) {
               ? AsyncProperties::AsyncDescriptors{.out = childStdOutRead,
                                                   .err = childStdErrRead}
               : std::optional<AsyncProperties::AsyncDescriptors>{}};
-#elif defined(__unix__)
+#else
   int fdOut[2] = {NAS_INVALID_FILE_HANDLE, NAS_INVALID_FILE_HANDLE};
   int fdErr[2] = {NAS_INVALID_FILE_HANDLE, NAS_INVALID_FILE_HANDLE};
   int fdIn[2] = {NAS_INVALID_FILE_HANDLE, NAS_INVALID_FILE_HANDLE};
@@ -643,7 +642,7 @@ std::optional<int> getExitStatus(ProcHandle proc, bool async) {
   default:
     throw Exception("Unexpected result from WaitForSingleObject");
   }
-#elif defined(__unix__)
+#else
   int waitStatus = 0;
   pid_t result = waitpid(proc, &waitStatus, async ? WNOHANG : 0);
   if (result < 0) {
