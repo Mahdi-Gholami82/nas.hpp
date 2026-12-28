@@ -27,7 +27,7 @@ int main() {
 }
 ```
 
-#### Linux (GCC)
+#### POSIX (Linux, MacOS, FreeBSD)
 
 ```sh
 g++ -std=c++23 main.cpp -o out
@@ -38,3 +38,5 @@ g++ -std=c++23 main.cpp -o out
 ```sh
 g++ -std=c++23 main.cpp -o out -static -lstdc++exp -lrpcrt4
 ```
+
+You can also use Clang instead of GCC. I haven't tested it with MSVC yet.
